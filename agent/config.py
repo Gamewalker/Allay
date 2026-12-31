@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from graph.envfile import ROOT, data_dir          # importing it reads .env into the environment (see .env.example)
@@ -15,10 +15,12 @@ DATA = data_dir()                                 # ALLAY_DATA_DIR
 class Settings:
     store: Path = DATA / "world.rl"                   # ALLAY_STORE
     ollama_url: str = "http://localhost:11434"        # ALLAY_OLLAMA_URL
+    openai_url: str = ""                              # ALLAY_OPENAI_URL: base URL of an OpenAI-compatible API; set, the chat model runs there instead of Ollama
+    openai_key: str = field(default="", repr=False)   # ALLAY_OPENAI_KEY
     model: str = DEFAULT_MODEL                        # ALLAY_MODEL (for example qwen3:8b for the slower, stronger one)
     num_ctx: int = 4096                               # ALLAY_NUM_CTX: the model's context window; bigger is slower and uses more memory
     max_turns: int = 4                                # ALLAY_MAX_TURNS: model calls per question; the last one is not allowed to use tools
-    max_tokens: int = 350                             # ALLAY_MAX_TOKENS: the most the model may generate in one call (stops runaway output)
+    max_tokens: int = 350                             # ALLAY_MAX_TOKENS: the most the model may generate in one call (stops runaway output); 2000 with ALLAY_OPENAI_URL
     nudge: bool = True                                # ALLAY_NUDGE=0 turns off the one reminder to use a tool when a game question is answered without one
     timeout: float = 300.0                            # ALLAY_TIMEOUT: seconds for one model call
     trace: Path | None = DATA / "traces.jsonl"   # ALLAY_TRACE: where each question's decision trace goes ("off" turns it off)
@@ -32,13 +34,16 @@ class Settings:
     def from_env(cls) -> "Settings":
         env = os.environ
         d = cls()
+        openai_url = env.get("ALLAY_OPENAI_URL", d.openai_url).rstrip("/")
         return cls(
             store=Path(env.get("ALLAY_STORE", d.store)),
             ollama_url=env.get("ALLAY_OLLAMA_URL", d.ollama_url).rstrip("/"),
+            openai_url=openai_url,
+            openai_key=env.get("ALLAY_OPENAI_KEY", d.openai_key),
             model=env.get("ALLAY_MODEL", d.model),
             num_ctx=int(env.get("ALLAY_NUM_CTX", d.num_ctx)),
             max_turns=int(env.get("ALLAY_MAX_TURNS", d.max_turns)),
-            max_tokens=int(env.get("ALLAY_MAX_TOKENS", d.max_tokens)),
+            max_tokens=int(env.get("ALLAY_MAX_TOKENS", 2000 if openai_url else d.max_tokens)),      # online: fast, and a reasoning model thinks first
             nudge=env.get("ALLAY_NUDGE", "1").lower() not in ("0", "false", "off", "no"),
             timeout=float(env.get("ALLAY_TIMEOUT", d.timeout)),
             trace_results=env.get("ALLAY_TRACE_RESULTS", "1").lower() not in ("0", "false", "off", "no"),

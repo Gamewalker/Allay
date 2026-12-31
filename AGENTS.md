@@ -26,7 +26,9 @@ Submission closes **Fri 11 Dec 2026, 6 PM Pacific** (2 AM on 12 Dec UK): public 
 video, a Devpost description (draft in [docs/hackathon-submission.md](docs/hackathon-submission.md), with the demo script). Players type `/allay <question>` in
 Minecraft chat; the agent answers from a graph of the game's own data and knows what the asking player holds.
 
-- Embedded graph DB: **Relate** (`relate-db` 1.4.0, `import relate`). Local chat model and embedder through **Ollama**. No cloud, no API keys.
+This fork (`Gamewalker/Allay`) adds a NeoForge mod for Minecraft 1.21.1 and an online chat model through any OpenAI-compatible API.
+
+- Embedded graph DB: **Relate** (`relate-db` 1.4.0, `import relate`). Local chat model and embedder through **Ollama**. No cloud, no API keys, unless `ALLAY_OPENAI_URL` puts the chat model online.
 - Developed on a Windows 11 laptop (Intel Core Ultra 7, 8 cores, 32 GB, integrated graphics only) and also run on one with an NVIDIA RTX A4000 (8 GB). The server runs on the same machine.
 - It **incorporates the ideas of [MineCorp](https://github.com/martinohanlon/minecorp)** (same owner): graph model, purpose-built read-only tools,
   result budgets, benchmark method, plugin approach. Code was ported from it (jar parsers, tools, plugin, `/allay-explain`) and the README says so. MIT licence.
@@ -44,7 +46,7 @@ Agent service (one Python process, agent/service.py, FastAPI + uvicorn)
 ```
 
 Layout: `graph/` (jar parsers, store and wiki builders), `agent/` (tools, loop, live state, service, history, book, sources, trace viewer), `installer/`,
-`evals/`, `plugin/` (Maven), `scripts/`, `tests/`, `spike/` (feasibility results), `examples/`, `docs/`.
+`evals/`, `plugin/` (Maven), `neoforge/` (Gradle), `scripts/`, `tests/`, `spike/` (feasibility results), `examples/`, `docs/`.
 
 ### Things to know before changing it
 
@@ -73,8 +75,14 @@ Layout: `graph/` (jar parsers, store and wiki builders), `agent/` (tools, loop, 
   `MATCH` against the real graph (Relate rejects `MATCH p = ...` with `count(p)` on some patterns, so the check uses `count(*)`). `POST /ask` returns `sources`; `POST /explain {playerUuid}` returns the book.
 - **The plugin starts the agent.** `AgentLauncher` runs `agent-start.command` in `agent-start.working-dir` when the plugin enables, only if `/health` does not already answer, with `ALLAY_SECRET` taken from the
   plugin's `shared-secret`; output goes to `plugins/Allay/agent.log` and it stops what it started in `onDisable` (descendants first: on Windows the venv's python.exe launches the real one).
+- **The NeoForge mod** (`neoforge/`, NeoForge 21.1.268, Minecraft 1.21.1, Java 21) compiles the plugin's own sources except `AllayPlugin` and `BookRender`; only `AllayMod` is NeoForge's. So those shared classes
+  must stay free of Bukkit types and of Java features newer than 21. Config: `config/allay-common.toml`, same keys as `config.yml`. `./gradlew build` runs `AllayModTest` in a GameTest server (needs no EULA; it ticks unthrottled, so its timeout in ticks is large).
+- **Minecraft 1.21.1 data differs** and the parsers read both: ingredients are `{"item": id}` / `{"tag": id}` (`recipes.plain_ref`), there are no copper tools (`analyse_tool` uses only tiers whose tag exists), and sheep wool is
+  chosen in code (`gathering.add_sheep_wool`). `ALLAY_JAR=<1.21.1 jar> scripts/run-tests.sh` runs the whole suite on it: 4 tests fail there by design (exact 26.2 counts, 26.2's camels).
+- **The chat model** is made by `loop.make_llm`: `agent/ollama.py`, or `agent/openai_api.py` when `ALLAY_OPENAI_URL` is set. The loop always writes Ollama-format messages; `to_openai` converts them. Embeddings stay on Ollama because the
+  wiki thresholds were measured for nomic-embed-text.
 - **Install** (`scripts/install`, code in `installer/`): runs `setup -SkipModels` then `python -m installer`. A new Paper server in `./server`, or `--server PATH` to add Allay to an existing Paper server without
-  touching its world or settings; `--check` changes nothing. The graph is built from the server's own jar, so it matches its version. Pulls only the chat model and (unless `--no-wiki`) the embedding model.
+  touching its world or settings (a NeoForge 1.21.1 server or game folder gets the mod instead); `--check` changes nothing. The graph is built from the server's own jar, so it matches its version. Pulls only the chat model and (unless `--no-wiki`) the embedding model.
   Plugin jar order: `--plugin-jar`, `dist/` or `plugin/target/`, the latest GitHub release (checked against its `.sha256`), a Maven build. The plugin's api-version is 26.2, so older servers refuse it; Folia and
   vanilla/Fabric/Forge are refused with a reason.
 - **Configuration is `.env`** (git-ignored; `.env.example` lists every setting with its default). `graph/envfile.py` reads it at import (an already-set variable wins), `scripts/_common.ps1|.sh` read it too.
@@ -86,7 +94,7 @@ Layout: `graph/` (jar parsers, store and wiki builders), `agent/` (tools, loop, 
 
 Working and tried in a real Minecraft client by the owner: `/allay` with what the player holds, wiki answers, `/allay-explain` and the plugin starting the agent. `scripts/install` has been run end to end on the RTX A4000 laptop.
 
-- **Tests:** 239 pytest collected (`scripts/run-tests`) and 63 JUnit (run by `scripts/build-plugin`; not re-run on 2026-11-30). Graph tests build a real store from the Paper jar in a temp folder.
+- **Tests:** 249 pytest collected (`scripts/run-tests`) and 63 JUnit (run by `scripts/build-plugin`; not re-run on 2026-11-30). Graph tests build a real store from the Paper jar in a temp folder.
 - **Evals** (`scripts/run-evals`, 44 questions with the wiki loaded: 36 game data, 2 recipe-count guards, 6 wiki; golds computed from the graph), default model, one run each, temperature 0:
 
   | | Model alone | Model + graph | Median per answer (graph) |
@@ -113,7 +121,7 @@ scripts\start-agent.ps1           # service on 127.0.0.1:8765; creates .agent-se
 scripts\start-server.ps1 -AcceptEula   # owner only, after reading the Minecraft EULA
 ```
 
-Settings are `ALLAY_*` environment variables (`agent/config.py`, listed in `.env.example`): `ALLAY_MODEL`, `ALLAY_EMBED_MODEL`, `ALLAY_STORE`, `ALLAY_OLLAMA_URL`, `ALLAY_NUM_CTX`, `ALLAY_MAX_TURNS`,
+Settings are `ALLAY_*` environment variables (`agent/config.py`, listed in `.env.example`): `ALLAY_MODEL`, `ALLAY_EMBED_MODEL`, `ALLAY_STORE`, `ALLAY_OLLAMA_URL`, `ALLAY_OPENAI_URL`, `ALLAY_OPENAI_KEY`, `ALLAY_NUM_CTX`, `ALLAY_MAX_TURNS`,
 `ALLAY_MAX_TOKENS`, `ALLAY_TRACE`, `ALLAY_TRACE_RESULTS`, `ALLAY_NUDGE`, `ALLAY_HOST`, `ALLAY_PORT`, `ALLAY_SECRET`, `ALLAY_TIMEOUT`, `ALLAY_DATA_DIR`, `ALLAY_WIKI_CACHE`, `ALLAY_JAR`.
 
 ## Gotchas (each one cost time)
@@ -136,7 +144,8 @@ Settings are `ALLAY_*` environment variables (`agent/config.py`, listed in `.env
 
 - **No GitHub release yet.** The installer downloads `Allay-<v>.jar` and `Allay-<v>.jar.sha256` from the latest release of `martinohanlon/Allay` (`ALLAY_RELEASE_REPO` in `installer/plugin.py`); until one exists a user
   without a JDK and Maven needs `--plugin-jar` or a source build.
-- **Not tried:** the install on a machine with no Ollama or Java, from a downloaded release, against Purpur or Spigot, and any script on Linux or macOS (the `.sh` scripts are only `bash -n` checked).
+- **Not tried:** the install on a machine with no Ollama or Java, from a downloaded release, against Purpur or Spigot, and any script on Linux. On macOS `install.sh`, `get-server.sh`, `chat-with-agent.sh` and `run-evals.sh` have been run.
+- **Not tried with a paid provider:** the OpenAI-compatible client ran against a local mlx-lm server (38 / 38 evals on the 1.21.1 graph, no wiki) and a strict stand-in in the tests.
 - **Evals:** no held-out set (the honest answer to the tuning caveat), no live-state evals (the harness cannot attach a player; those paths are covered by hand and in unit tests), no `qwen3:8b` comparison,
   and the GPU run has not been repeated.
 - **Known quality limits:** answers can exceed 6 lines or 100 characters (the chat stub flags it); a cold first answer takes about 20 s on the CPU laptop; the 4B model's phrasing of route answers varies and it can

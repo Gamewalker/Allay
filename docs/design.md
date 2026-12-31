@@ -162,6 +162,7 @@ allay/
   installer/            the install and start logic behind scripts/install
   evals/                the questions (golds computed from the graph) and the model comparison runner
   plugin/               Paper plugin (Maven)
+  neoforge/             NeoForge mod for Minecraft 1.21.1 (Gradle), sharing the plugin's classes without Minecraft types
   scripts/              everything you run, PowerShell and bash
   spike/                feasibility checks and results (Relate, local models)
   tests/                pytest

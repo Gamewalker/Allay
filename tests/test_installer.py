@@ -111,6 +111,20 @@ def test_no_jar_with_data_gives_none(tmp_path):
     assert find_game_data_jar(tmp_path / "missing", tmp_path / "x") is None
 
 
+def test_a_neoforge_folder_is_recognised_and_its_own_version_s_data_is_used(tmp_path):
+    s = tmp_path / "nf"
+    (s / "libraries/net/neoforged/neoforge/21.1.268").mkdir(parents=True)          # nothing else: it has not been started yet
+    make_jar(s / "versions/1.20.1/1.20.1.jar", DATA)                               # a launcher's folder keeps every version played
+    jar = make_jar(s / "libraries/net/minecraft/server/1.21.1-20240808.144430/server-extra.jar", DATA)
+    info = detect(s)
+    assert (info.flavor, info.mc_version, info.can_run_plugins, info.plugins_dir) == ("neoforge", "1.21.1", True, s / "mods")
+    assert find_game_data_jar(s, tmp_path / "x", info.mc_version) == jar
+    (s / "libraries/net/neoforged/neoforge/21.4.10").mkdir()                       # another profile in the same launcher
+    assert detect(s).mc_version == "1.21.1"
+    jar.unlink()
+    assert find_game_data_jar(s, tmp_path / "x", info.mc_version) is None          # never another version's data
+
+
 # ----------------------------------------------------------------------------- Ollama
 
 def client(handler) -> httpx.Client:
@@ -177,13 +191,13 @@ def test_installing_replaces_an_older_jar_and_leaves_other_plugins(tmp_path):
 
 
 def test_the_config_is_written_once_and_a_different_one_is_kept(tmp_path):
-    p = tmp_path / "plugins"
+    p = tmp_path / "plugins" / "Allay" / "config.yml"
     assert plugin.write_config(p, "http://127.0.0.1:8765", "s1") == "created"
-    text = (p / "Allay" / "config.yml").read_text()
+    text = p.read_text()
     assert 'agent-url: "http://127.0.0.1:8765"' in text and 'shared-secret: "s1"' in text
     assert plugin.write_config(p, "http://127.0.0.1:8765", "s1") == "kept"
-    assert plugin.write_config(p, "http://127.0.0.1:8765", "other") == "differs" and 'shared-secret: "s1"' in (p / "Allay" / "config.yml").read_text()
-    assert plugin.write_config(p, "http://127.0.0.1:8765", "other", overwrite=True) == "replaced" and '"other"' in (p / "Allay" / "config.yml").read_text()
+    assert plugin.write_config(p, "http://127.0.0.1:8765", "other") == "differs" and 'shared-secret: "s1"' in p.read_text()
+    assert plugin.write_config(p, "http://127.0.0.1:8765", "other", overwrite=True) == "replaced" and '"other"' in p.read_text()
 
 
 def release_client(jar: bytes, sha: str | None = None, with_sha=True, status=200) -> httpx.Client:
@@ -281,13 +295,21 @@ def test_the_start_block_survives_windows_paths_and_apostrophes():
 
 
 def test_an_older_config_gets_the_start_block_added_without_losing_its_values(tmp_path):
-    p = tmp_path / "plugins"
+    p = tmp_path / "plugins" / "Allay" / "config.yml"
     assert plugin.write_config(p, "http://127.0.0.1:8765", "s1") == "created"
     block = plugin.start_section(["py", "-m", "agent.service"], tmp_path)
     assert plugin.write_config(p, "http://127.0.0.1:8765", "s1", start=block) == "updated"
-    text = (p / "Allay" / "config.yml").read_text()
+    text = p.read_text()
     assert 'shared-secret: "s1"' in text and text.count("agent-start:") == 1
     assert plugin.write_config(p, "http://127.0.0.1:8765", "s1", start=block) == "kept"
+
+
+def test_filling_in_the_secret_leaves_a_start_command_somebody_wrote(tmp_path):
+    f = tmp_path / "allay-common.toml"
+    own = 'agent-url = "u"\nshared-secret = "%s"\n[agent-start]\nenabled = false\ncommand = [\n  "mine",\n]\nworking-dir = "/w"\n'
+    f.write_text(own % "")
+    assert plugin.write_config(f, "u", "s1", start=plugin.toml_start_section(["py"], tmp_path), text=plugin.toml_text) == "updated"
+    assert f.read_text() == own % "s1"
 
 
 def test_the_options_skip_what_they_say(flow):
@@ -336,3 +358,32 @@ def test_a_missing_game_jar_is_fetched_with_the_servers_own_version(flow, monkey
     monkeypatch.setattr(inst, "run_script", lambda name, *a: (got.append((name, a)), make_jar(inst.ROOT / "server/versions/26.2/paper-26.2.jar", DATA), 0)[2])
     assert inst.main(["--server", str(server), "--plugin-jar", str(jar), "--no-wiki", "--skip-models", "--yes"]) == 0
     assert got[0][0] == "get-server" and got[0][1][1] == "26.2" and "java" in calls
+
+
+def test_neoforge_gets_the_mod_and_a_toml_config(flow, tmp_path, monkeypatch):
+    _, _, calls = flow
+    server = tmp_path / "nf"
+    (server / "libraries/net/neoforged/neoforge/21.1.268").mkdir(parents=True)
+    make_jar(server / "libraries/net/minecraft/server/1.21.1-2024/extra.jar", DATA)
+    make_jar(inst.ROOT / "dist" / "Allay-0.9.0.jar", {})                           # the Paper plugin is not for this server
+    make_jar(inst.ROOT / "dist" / "AllayNeoForge-0.2.0.jar", {})
+    config = server / "config" / "allay-common.toml"
+    config.parent.mkdir()
+    config.write_text('#a comment\nagent-url = "http://127.0.0.1:8765"\nshared-secret = ""\ntimeout-seconds = 600\n'
+                      '[agent-start]\n\t#a comment\n\tenabled = false\n\tcommand = []\n\tworking-dir = ""\n')     # what the mod writes on a start without a config
+    assert inst.main(["--server", str(server), "--no-wiki", "--skip-models", "--yes"]) == 0
+    assert calls == ["ensure_ollama", ("graph", "extra.jar")] and [p.name for p in (server / "mods").iterdir()] == ["AllayNeoForge-0.2.0.jar"]
+    text = config.read_text()
+    assert "enabled = true" in text and '"agent.service"]' in text and 'shared-secret = ""' not in text and "= []" not in text
+    assert "timeout-seconds = 600" in text and text.count("[agent-start]") == 1 and not (server / "plugins").exists()
+    assert inst.main(["--server", str(server), "--no-wiki", "--skip-models", "--yes"]) == 0 and config.read_text() == text
+    (server / "libraries/net/neoforged/neoforge/21.1.268").rename(server / "libraries/net/neoforged/neoforge/21.4.10")
+    assert inst.main(["--server", str(server), "--no-wiki", "--yes"]) == 1                              # the mod is for 1.21.1
+
+
+def test_an_online_model_needs_no_ollama(flow, monkeypatch, capsys):
+    server, jar, calls = flow
+    monkeypatch.setenv("ALLAY_OPENAI_URL", "https://api.example/v1")
+    args = ["--server", str(server), "--plugin-jar", str(jar), "--no-wiki", "--yes"]
+    assert inst.main(args) == 0 and calls == [("graph", "paper-26.2.jar")]
+    assert "still names the local model" in capsys.readouterr().out

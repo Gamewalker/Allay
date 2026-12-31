@@ -20,8 +20,10 @@ param([string]$Memory = "2G", [switch]$AcceptEula)
 . (Join-Path $PSScriptRoot "_common.ps1")
 $py = Get-VenvPython
 if (-not (Test-Path (Join-Path $Root "data\world.rl")) -and -not $env:ALLAY_STORE) { throw "No graph yet. Run scripts\install.ps1 first." }
-try { Invoke-RestMethod "$OllamaUrl/api/version" | Out-Null }
-catch { throw "Ollama is not running at $OllamaUrl. Start it (the Ollama app, or: ollama serve)." }
+if (-not $env:ALLAY_OPENAI_URL) {        # an online chat model needs no Ollama
+    try { Invoke-RestMethod "$OllamaUrl/api/version" | Out-Null }
+    catch { throw "Ollama is not running at $OllamaUrl. Start it (the Ollama app, or: ollama serve)." }
+}
 $env:ALLAY_SECRET = Get-AgentSecret
 $port = if ($env:ALLAY_PORT) { $env:ALLAY_PORT } else { "8765" }
 $dataDir = if ($env:ALLAY_DATA_DIR) { $env:ALLAY_DATA_DIR } else { Join-Path $Root "data" }

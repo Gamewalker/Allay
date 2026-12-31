@@ -1,7 +1,7 @@
-"""Install Allay: the local model, the game-data graph, the wiki, and the plugin on a Minecraft server.
+"""Install Allay: the model, the game-data graph, the wiki, and the plugin (or the NeoForge mod) on a Minecraft server.
 
     scripts/install                       a new server: Allay sets up Paper in ./server for you
-    scripts/install --server PATH         an existing Paper server: Allay only adds itself to it (your world and settings are not touched)
+    scripts/install --server PATH         an existing Paper or NeoForge 1.21.1 server: Allay only adds itself to it (your world and settings are not touched)
     scripts/install --check               look and report; change nothing
 
 Safe to run again: models already pulled are skipped, the graph is rebuilt (a second), the wiki comes from its cache, and a plugin config you
@@ -19,7 +19,7 @@ import httpx
 
 from . import ollama
 from . import plugin as plug
-from .serverinfo import InstallError, ServerInfo, detect, find_game_data_jar, parse_version
+from .serverinfo import NEOFORGE_MC_VERSION, InstallError, ServerInfo, detect, find_game_data_jar, parse_version
 
 ROOT = Path(__file__).resolve().parent.parent
 MIN_JAVA = 25                       # Paper 26.x; only needed here to set up a new server or to fetch game data (an existing server has its own)
@@ -93,7 +93,8 @@ def ensure_ollama(c: Console, url: str) -> None:
             run = subprocess.run(["winget", "install", "-e", "--id", "Ollama.Ollama", "--accept-package-agreements", "--accept-source-agreements"])
             binary = ollama.find_binary() if run.returncode == 0 else None
         if not binary:
-            raise InstallError(f"Install Ollama from {ollama.DOWNLOAD_PAGE}, then run this again.")
+            raise InstallError(f"Install Ollama from {ollama.DOWNLOAD_PAGE}, then run this again. (With an online model, ALLAY_OPENAI_URL in .env, "
+                               "Ollama is only for the wiki search: --no-wiki does without it.)")
     if ollama.reachable(url):
         return
     c.say("  Starting Ollama ...")
@@ -120,7 +121,7 @@ def build_wiki(c: Console, store: Path) -> None:
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(prog="install", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--server", type=Path, help="an existing Paper server folder to add Allay to (default: set up a new server in ./server)")
+    ap.add_argument("--server", type=Path, help="an existing Paper or NeoForge server folder to add Allay to (default: set up a new server in ./server)")
     ap.add_argument("--no-wiki", action="store_true", help="skip the Minecraft Wiki tutorials (saves a 275 MB model and about four minutes)")
     ap.add_argument("--skip-models", action="store_true", help="do not pull models (you have them, or Ollama is elsewhere)")
     ap.add_argument("--yes", "-y", action="store_true", help="answer yes to every question (installs Ollama and Java if they are missing)")
@@ -144,7 +145,10 @@ def inspect_server(c: Console, a: argparse.Namespace) -> ServerInfo | None:
         c.say(f"  Note: {note}")
     if not info.can_run_plugins:
         raise InstallError("Allay cannot run on this server (see the note above). Nothing was changed.")
-    if info.mc_version:
+    if info.flavor == "neoforge":
+        if info.mc_version != NEOFORGE_MC_VERSION and not a.force:
+            raise InstallError(f"The mod is built for NeoForge on Minecraft {NEOFORGE_MC_VERSION} and this server runs {info.mc_version}. Pass --force to install it anyway.")
+    elif info.mc_version:
         if parse_version(info.mc_version) < plug.PLUGIN_API_VERSION and not a.force:
             raise InstallError(f"The plugin is built for Minecraft {'.'.join(map(str, plug.PLUGIN_API_VERSION))} or newer and this server runs "
                                f"{info.mc_version}, so the server would refuse to load it. Update the server (Paper keeps your world), or pass --force.")
@@ -154,7 +158,7 @@ def inspect_server(c: Console, a: argparse.Namespace) -> ServerInfo | None:
 
 
 def run(a: argparse.Namespace, c: Console) -> int:
-    from agent.config import Settings
+    from agent.config import DEFAULT_MODEL, Settings
     from graph.wiki import EMBED_MODEL
     s = Settings.from_env()
     c.say("Allay install" + (" (check only: nothing will be changed)" if a.check else ""))
@@ -164,15 +168,20 @@ def run(a: argparse.Namespace, c: Console) -> int:
     server = info.path if info else ROOT / "server"
     if not info:
         c.say(f"  A new Paper server will be set up in {server} (the Minecraft EULA is never accepted for you).")
-    plugins_dir = server / "plugins"
+    neoforge = bool(info) and info.flavor == "neoforge"
+    plugins_dir = info.plugins_dir if info else server / "plugins"
     ram = ollama.total_ram_gb()
-    if ram is not None and ram < 8:
+    if ram is not None and ram < 8 and not s.openai_url:
         c.say(f"  Warning: this machine has {ram:.0f} GB of memory. The model needs about 3 GB while the server needs its own; expect slowness.")
 
     # -- Ollama and models
-    wanted = [s.model] + ([] if a.no_wiki else [EMBED_MODEL])
-    c.step(2, total, "Ollama and the models: " + ", ".join(wanted))
-    if a.check:
+    wanted = ([] if s.openai_url else [s.model]) + ([] if a.no_wiki else [EMBED_MODEL])
+    c.step(2, total, "The models: " + ", ".join(([f"{s.model} at {s.openai_url}"] if s.openai_url else []) + wanted))
+    if s.openai_url and s.model == DEFAULT_MODEL:
+        c.say(f"  Warning: ALLAY_MODEL still names the local model ({s.model}). Unless the provider has it, set it to one of the provider's models.")
+    if not wanted:
+        c.say("  Nothing to install: the chat model is online and there is no wiki.")
+    elif a.check:
         up = ollama.reachable(s.ollama_url)
         c.say("  Ollama: " + (f"running at {s.ollama_url}" if up else "not reachable (install would set it up)"))
         if up:
@@ -191,7 +200,7 @@ def run(a: argparse.Namespace, c: Console) -> int:
 
     # -- game data
     c.step(3, total, "The game's data (recipes, drops, spawns, ore) from the server's own jar")
-    jar = find_game_data_jar(server, s.store.parent / "jars") if (info or (server / "versions").exists()) else None
+    jar = find_game_data_jar(server, s.store.parent / "jars", info.mc_version if neoforge else None) if (info or (server / "versions").exists()) else None
     if jar:
         c.say(f"  Found it: {jar}")
     elif a.check:
@@ -219,22 +228,25 @@ def run(a: argparse.Namespace, c: Console) -> int:
             build_wiki(c, s.store)
 
     # -- plugin
-    c.step(total, total, f"The plugin, into {plugins_dir}")
+    c.step(total, total, f"The {'mod' if neoforge else 'plugin'}, into {plugins_dir}")
     url = a.agent_url or f"http://127.0.0.1:{s.port}"
+    name = plug.NEOFORGE_JAR if neoforge else plug.PAPER_JAR
+    config = server / "config" / "allay-common.toml" if neoforge else plugins_dir / "Allay" / "config.yml"
     if a.check:
-        found = a.plugin_jar or plug.find_local_jar(ROOT)
-        c.say(f"  Plugin jar: {found or 'none here; install would download the latest release, or build it if a JDK and Maven are present'}")
-        c.say(f"  Config: {plugins_dir / 'Allay' / 'config.yml'} (agent at {url})")
+        found = a.plugin_jar or plug.find_local_jar(ROOT, name)
+        c.say(f"  Plugin jar: {found or 'none here; install would download the latest release, or build it if the build tools are present'}")
+        c.say(f"  Config: {config} (agent at {url})")
         return 0
-    jar_file = plug.get_plugin_jar(ROOT, a.plugin_jar, c.say)
-    removed = plug.install_jar(jar_file, plugins_dir)
+    jar_file = plug.get_plugin_jar(ROOT, a.plugin_jar, c.say, name=name)
+    removed = plug.install_jar(jar_file, plugins_dir, name)
     c.say(f"  Installed {jar_file.name}" + (f" (replaced {', '.join(removed)})" if removed else ""))
-    start = None if a.no_autostart else plug.start_section([sys.executable, "-m", "agent.service"], ROOT)
-    result = plug.write_config(plugins_dir, url, plug.agent_secret(ROOT), a.force_config, start)
+    start_section, text = (plug.toml_start_section, plug.toml_text) if neoforge else (plug.start_section, plug.config_text)
+    start = None if a.no_autostart else start_section([sys.executable, "-m", "agent.service"], ROOT)
+    result = plug.write_config(config, url, plug.agent_secret(ROOT), a.force_config, start, text)
     c.say({"created": "  Wrote the plugin's config (with the shared secret" + ("" if a.no_autostart else " and how to start the agent") + ").",
            "replaced": "  Replaced the plugin's config.",
            "kept": "  The plugin's config is already right.",
-           "updated": "  The plugin's config was right; added how to start the agent with the server.",
+           "updated": "  Filled in what was missing in the plugin's config; the other settings are as they were.",
            "differs": "  The plugin's config holds a different address or secret than this install; it was kept. Run again with --force-config "
                       "to replace it, or the plugin and the agent will not talk."}[result])
     finish(c, info, server, autostart=not a.no_autostart)

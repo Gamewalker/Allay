@@ -23,8 +23,9 @@ from pathlib import Path
 
 from agent.config import DATA, ROOT, Settings
 from agent.graph import Graph
-from agent.loop import Agent
+from agent.loop import Agent, make_llm
 from agent.ollama import Ollama
+from agent.openai_api import OpenAICompatible
 from evals.questions import Question, build_questions, score
 
 BARE_PROMPT = ("You are Allay, a small helper, talking to a player in Minecraft chat (vanilla Java Edition). Answer from your own knowledge; "
@@ -34,7 +35,7 @@ BARE_PROMPT = ("You are Allay, a small helper, talking to a player in Minecraft 
 OUT_DIR = DATA / "evals"
 
 
-def run_bare(llm: Ollama, text: str) -> dict:
+def run_bare(llm: Ollama | OpenAICompatible, text: str) -> dict:
     started = time.monotonic()
     reply = llm.chat([{"role": "system", "content": BARE_PROMPT}, {"role": "user", "content": text}])
     answer = Agent._tidy((reply["message"].get("content") or "").strip())
@@ -90,7 +91,7 @@ def report(results: list[dict], questions: dict[str, Question]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--models", nargs="+", default=[Settings().model])
+    ap.add_argument("--models", nargs="+", default=[Settings.from_env().model])
     ap.add_argument("--arms", default="graph,bare", help="graph, bare or both (comma separated)")
     ap.add_argument("--repeats", type=int, default=1)
     ap.add_argument("--only", help="question types or ids, comma separated")
@@ -120,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
         done = 0
         for model in a.models:
             cfg = replace(settings, model=model)
-            llm = Ollama(cfg.ollama_url, model, cfg.num_ctx, cfg.timeout, cfg.max_tokens)
+            llm = make_llm(cfg)
             agent = Agent(cfg, graph, llm)
             for arm in arms:
                 for q in questions:

@@ -20,3 +20,7 @@ dist/
 
 # a local VS Code workspace (it points at a sibling folder on one machine)
 *.code-workspace
+
+# the NeoForge mod (neoforge/build is covered by build/ above)
+neoforge/.gradle/
+neoforge/run/

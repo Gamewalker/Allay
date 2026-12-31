@@ -18,6 +18,7 @@ echo "Installing dependencies ..."
 "$PY" -m pip install --quiet -e ".[dev,viz]"
 
 if [ "${1:-}" = "--skip-models" ]; then echo "Skipping models."; exit 0; fi
+if [ -n "${ALLAY_OPENAI_URL:-}" ]; then echo "Skipping models: the chat model runs at $ALLAY_OPENAI_URL. (The wiki search needs Ollama: ollama pull nomic-embed-text)"; exit 0; fi
 need ollama "Ollama not found. Install it from https://ollama.com/download, then rerun, or pass --skip-models."
 echo "Ollama: $(ollama --version)"
 # the models in models.txt, plus the ones .env chooses (ALLAY_MODEL, ALLAY_EMBED_MODEL), each once

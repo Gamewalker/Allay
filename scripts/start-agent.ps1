@@ -13,9 +13,7 @@
 #>
 . (Join-Path $PSScriptRoot "_common.ps1")
 $py = Get-VenvPython
-if (-not (Find-Ollama)) { throw "Ollama not found. Install it (winget install Ollama.Ollama)." }
-try { Invoke-RestMethod "$OllamaUrl/api/version" | Out-Null }
-catch { throw "Ollama is not running at $OllamaUrl. Start it (the Ollama app, or: ollama serve)." }
+Assert-ChatModel
 $env:ALLAY_SECRET = Get-AgentSecret
 $ErrorActionPreference = "Continue"
 Push-Location $Root

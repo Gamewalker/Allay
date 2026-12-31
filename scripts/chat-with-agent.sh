@@ -5,5 +5,5 @@
 # Uses data/world.rl and the local model through Ollama; settings come from ALLAY_* environment variables (agent/config.py).
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
-find_python; ollama_check; cd "$ROOT"
+find_python; llm_check; cd "$ROOT"
 exec "$PY" scripts/chat.py "$@"

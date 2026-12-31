@@ -70,9 +70,10 @@ def analyse_tool(block_id: str, tags: dict, cache: dict) -> dict:
     types = [t for t in TOOLS if block_id in tag_members(f"minecraft:mineable/{t}", tags, cache)]
     if not types:
         return {"tool": None, "minTier": None, "toolRequired": False, "monotonic": True}
-    capable = [t for t in TIERS if block_id not in tag_members(f"minecraft:incorrect_for_{t}_tool", tags, cache)]
+    tiers = [t for t in TIERS if f"minecraft:incorrect_for_{t}_tool" in tags]        # Minecraft 1.21.1 has no copper tools
+    capable = [t for t in tiers if block_id not in tag_members(f"minecraft:incorrect_for_{t}_tool", tags, cache)]
     min_tier = capable[0] if capable else None
-    monotonic = bool(capable) and capable == TIERS[TIERS.index(capable[0]):]
+    monotonic = bool(capable) and capable == tiers[tiers.index(capable[0]):]
     tool = types[0]
     required = min_tier is not None and (tool == "pickaxe" or min_tier != "wooden")
     return {"tool": tool, "minTier": min_tier, "toolRequired": required, "monotonic": monotonic}
@@ -175,9 +176,23 @@ def table_drops(loot: dict, classify, combine, tables: dict, depth: int = 0, inh
 
 # --------------------------------------------------------------------------- build
 
+def add_sheep_wool(loot: dict) -> None:
+    """Minecraft 1.21.1 picks a sheep's wool in code, not in the loot tables: entities/sheep names only mutton, each colour has its own
+    entities/sheep/<colour> table that nothing refers to, and there is no shearing table. Fill both in, in the newer jars' shape.
+    shortcut: mooshroom and snow golem shearing are also in code there and stay out; add them if someone asks for them."""
+    if "minecraft:shearing/sheep" in loot:
+        return
+    colours = sorted(k for k in loot if k.startswith("minecraft:entities/sheep/"))
+    wool = [{"type": "minecraft:item", "name": f"minecraft:{k.rsplit('/', 1)[1]}_wool"} for k in colours]
+    if wool:
+        loot["minecraft:entities/sheep"]["pools"].append({"rolls": 1, "entries": wool})
+        loot["minecraft:shearing/sheep"] = {"pools": [{"rolls": {"min": 1, "max": 3}, "entries": wool}]}
+
+
 def build(jar: Path) -> dict:
     """Turn the jar into node and relationship rows for every gathering action."""
     loot, tags = read_loot(jar)
+    add_sheep_wool(loot)
     cache: dict = {}
     blocks, mobs, actions, creates, targets, tools, items = [], {}, [], [], [], [], {}
     stats = Counter()
