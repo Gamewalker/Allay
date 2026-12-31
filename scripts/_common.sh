@@ -44,6 +44,10 @@ ollama_check() {   # fail early with a clear message when Ollama is missing or n
     curl -fs "$OLLAMA_URL/api/version" >/dev/null || { echo "Ollama is not running at $OLLAMA_URL (start it: ollama serve)." >&2; exit 1; }
 }
 
+llm_check() {   # the chat model: an online one (ALLAY_OPENAI_URL) needs nothing here, a local one needs Ollama running
+    [ -n "${ALLAY_OPENAI_URL:-}" ] || ollama_check
+}
+
 agent_secret() {   # print the secret the plugin and the agent service share: ALLAY_SECRET, else .agent-secret (created with a random value the first time)
     if [ -n "${ALLAY_SECRET:-}" ]; then printf '%s' "$ALLAY_SECRET"; return; fi
     if [ ! -f "$ROOT/.agent-secret" ]; then

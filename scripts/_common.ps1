@@ -38,6 +38,14 @@ function Find-Ollama {
     return $null
 }
 
+function Assert-ChatModel {
+    # The chat model: an online one (ALLAY_OPENAI_URL) needs nothing here, a local one needs Ollama running.
+    if ($env:ALLAY_OPENAI_URL) { return }
+    if (-not (Find-Ollama)) { throw "Ollama not found. Install it (winget install Ollama.Ollama)." }
+    try { Invoke-RestMethod "$OllamaUrl/api/version" | Out-Null }
+    catch { throw "Ollama is not running at $OllamaUrl. Start it (the Ollama app, or: ollama serve)." }
+}
+
 function Read-ModelList {
     # scripts\models.txt: one model per line, '#' starts a comment. Returns @{ Chat = ...; Embed = ... } style list.
     Get-Content (Join-Path $PSScriptRoot "models.txt") | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith("#") }

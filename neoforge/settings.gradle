@@ -1,0 +1,5 @@
+plugins {
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'     // downloads a JDK 21 when there is none
+}
+
+rootProject.name = 'AllayNeoForge'

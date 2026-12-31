@@ -38,6 +38,10 @@ try {
 
     # --- models ----------------------------------------------------------------
     if ($SkipModels) { Write-Host "Skipping models."; return }
+    if ($env:ALLAY_OPENAI_URL) {
+        Write-Host "Skipping models: the chat model runs at $env:ALLAY_OPENAI_URL. (The wiki search needs Ollama: ollama pull nomic-embed-text)"
+        return
+    }
     $ollama = Find-Ollama
     if (-not $ollama) {
         throw "Ollama not found. Install it (winget install Ollama.Ollama), then rerun, or pass -SkipModels."

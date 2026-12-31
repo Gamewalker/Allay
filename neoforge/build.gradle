@@ -1,0 +1,54 @@
+// The Allay mod for NeoForge. The classes with no Minecraft types (HTTP client, launcher, rules, snapshot, book data) are the Paper plugin's
+// own sources, compiled again here; only AllayMod is NeoForge's.
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev' version '2.0.152'
+}
+
+version = mod_version
+group = 'com.allay'
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)      // what Minecraft 1.21.1 runs on
+
+sourceSets.main.java {
+    srcDir '../plugin/src/main/java'
+    exclude 'com/allay/plugin/AllayPlugin.java', 'com/allay/plugin/BookRender.java'      // the Bukkit half
+}
+
+neoForge {
+    version = neo_version
+    mods {
+        allay { sourceSet sourceSets.main }
+        allayWithTests {
+            sourceSet sourceSets.main
+            sourceSet sourceSets.test
+        }
+    }
+    runs {
+        client { client() }
+        server {
+            server()
+            programArgument '--nogui'
+        }
+        configureEach { loadedMods = [mods.allay] }
+        gameTestServer {                                       // a real server with a world; it runs the tests in src/test and exits
+            type = 'gameTestServer'
+            sourceSet = sourceSets.test
+            loadedMods = [mods.allayWithTests]
+            gameDirectory = file('run/gametest')
+            systemProperty 'neoforge.enabledGameTestNamespaces', 'allay'
+        }
+    }
+    addModdingDependenciesTo sourceSets.test
+}
+
+test.enabled = false                      // src/test holds game tests, not JUnit ones
+check.dependsOn 'runGameTestServer'
+
+processResources {
+    var values = [version: mod_version, neo_version: neo_version, minecraft_version: minecraft_version]
+    inputs.properties values
+    filesMatching('META-INF/neoforge.mods.toml') { expand values }
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }

@@ -2,7 +2,7 @@
 
 Each question gets a bounded number of model calls (`max_turns`); the last one is not allowed to use tools, so the model must answer.
 Every tool call is recorded as a Step; the steps, token counts and timing are the decision trace, appended to a JSON-lines file.
-The loop is shaped after MineCorp's (agent/minecorp_agent/agent.py), with Ollama in place of OpenAI.
+The loop is shaped after MineCorp's (agent/minecorp_agent/agent.py), with Ollama as the default in place of OpenAI.
 """
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from .config import Settings
 from .graph import Graph
 from .names import GameWords
 from .ollama import Ollama
+from .openai_api import OpenAICompatible
 from .prompt import NUDGE, NUDGE_AFTER_FIND, NUDGE_WIKI, SYSTEM_PROMPT
 from .sources import merge_sources, sources_for
 from .tools import TOOLS, TOOLS_BY_NAME
@@ -63,13 +64,20 @@ class Result:
         return merge_sources(*(s.sources for s in self.steps))
 
 
+def make_llm(s: Settings) -> Ollama | OpenAICompatible:
+    """The chat model the settings name: at an OpenAI-compatible API when ALLAY_OPENAI_URL is set, else in Ollama."""
+    if s.openai_url:
+        return OpenAICompatible(s.openai_url, s.openai_key, s.model, s.timeout, s.max_tokens)
+    return Ollama(s.ollama_url, s.model, s.num_ctx, s.timeout, s.max_tokens)
+
+
 class Agent:
     """Answers one question at a time using the graph tools."""
 
     def __init__(self, settings: Settings, graph: Graph, llm: Any | None = None) -> None:
         self.settings = settings
         self.graph = graph
-        self.llm = llm or Ollama(settings.ollama_url, settings.model, settings.num_ctx, settings.timeout, settings.max_tokens)
+        self.llm = llm or make_llm(settings)
         self.has_wiki = has_wiki = wiki_loaded(graph) if any(t.needs_wiki for t in TOOLS) else False
         self.tool_specs = [t.spec() for t in TOOLS if has_wiki or not t.needs_wiki]      # a tool that cannot work is not shown to the model
         self.nudge_text = NUDGE + (NUDGE_WIKI if has_wiki else "")
@@ -118,7 +126,8 @@ class Agent:
                     if not answer and calls:
                         status = "turn_limit"
                     break
-                messages.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls})
+                thoughts = {k: msg[k] for k in ("reasoning_content", "reasoning_details") if msg.get(k)}      # DeepSeek and OpenRouter want them back
+                messages.append({"role": "assistant", "content": msg.get("content") or "", **thoughts, "tool_calls": calls})
                 for call in calls:
                     fn = call.get("function", {})
                     text, step = self._run_tool(turn, fn.get("name", ""), fn.get("arguments"), player)
@@ -126,7 +135,7 @@ class Agent:
                     messages.append({"role": "tool", "tool_name": fn.get("name", ""), "content": text})
             else:
                 status = "turn_limit"
-        except Exception as exc:  # Ollama down, model missing, timeout...
+        except Exception as exc:  # the model service down, model missing, timeout...
             log.exception("agent failed for request %s", request_id)
             status, error = "error", f"{type(exc).__name__}: {exc}"
 

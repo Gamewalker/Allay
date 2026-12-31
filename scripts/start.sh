@@ -8,7 +8,7 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 find_python; cd "$ROOT"
 [ -e "$ROOT/data/world.rl" ] || [ -n "${ALLAY_STORE:-}" ] || { echo "No graph yet. Run scripts/install.sh first." >&2; exit 1; }
-curl -fs "$OLLAMA_URL/api/version" >/dev/null || { echo "Ollama is not running at $OLLAMA_URL (start it: ollama serve)." >&2; exit 1; }
+[ -n "${ALLAY_OPENAI_URL:-}" ] || curl -fs "$OLLAMA_URL/api/version" >/dev/null || { echo "Ollama is not running at $OLLAMA_URL (start it: ollama serve)." >&2; exit 1; }
 ALLAY_SECRET="$(agent_secret)"; export ALLAY_SECRET
 port="${ALLAY_PORT:-8765}"; data="${ALLAY_DATA_DIR:-$ROOT/data}"; mkdir -p "$data"
 echo "Starting the agent (log: $data/agent.log) ..."

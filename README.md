@@ -10,6 +10,9 @@ iron pickaxe?` and it looks at what you are holding, works out the recipe route 
 Allay runs **entirely on one machine**: the graph database is embedded in the agent
 ([Relate by Neo4j](https://relatedb.ai)), the language model and the embedding model are local
 ([Ollama](https://ollama.com)). No cloud, no API keys. It is meant to sit on the same machine as a Minecraft server.
+If you would rather use an online model, any [OpenAI-compatible API](#an-online-model-openai-compatible-api) works too.
+
+It runs as a plugin on **Paper 26.2** or as a mod on **[NeoForge 21.1.268 for Minecraft 1.21.1](#neoforge-minecraft-1211)**, on a server or in single player.
 
 Built for the [Relate by Neo4j hackathon](https://neo4j.com/blog/graph-database/announcing-the-relate-by-neo4j-hackathon-2026-build-ai-agents-on-an-embedded-graph-database/)
 (theme "Context, Connected"). This project incorporates the ideas of [MineCorp](https://github.com/martinohanlon/minecorp)
@@ -64,12 +67,54 @@ scripts\install.ps1 --server D:\games\survival    # adds the plugin and its conf
 That is all. The plugin **starts the agent itself** when the server starts and stops it when the server stops, so there is no second
 program to run. (If an agent is already running, for example one you started by hand, the plugin uses it and leaves it alone.)
 
+### NeoForge (Minecraft 1.21.1)
+
+The mod in `neoforge/` does what the Paper plugin does (`/allay`, `/allay-explain`, starting the agent) on **NeoForge 21.1.268 or a later 21.1
+version**. It lives on the server side: players need no mod to join. Point the installer at a server that has NeoForge installed, or at your
+own game folder to use it in single player:
+
+```bash
+scripts/install.sh --server /srv/neoforge-server                                  # a server
+scripts/install.sh --server "$HOME/Library/Application Support/minecraft"         # single player, macOS launcher
+```
+
+```powershell
+scripts\install.ps1 --server D:\games\neoforge-server
+scripts\install.ps1 --server "$env:APPDATA\.minecraft"                            # single player, Windows launcher
+```
+
+Then start the server or the game as usual. The installer builds the graph from that folder's own Minecraft 1.21.1 data, puts
+`AllayNeoForge-<version>.jar` into `mods/` and writes `config/allay-common.toml` (the same settings as the plugin's `config.yml`; the agent's
+output goes to `logs/allay-agent.log`). With no jar in `dist/` or `neoforge/build/libs/` and no release, it builds the mod itself, which needs
+Java 17 or newer and some minutes the first time.
+
+Good to know: the graph holds **the vanilla game only**, so items and recipes added by other mods are not known to it. For a launcher that
+keeps the mods of an instance in a folder of their own (Prism, CurseForge), run the installer with `--server` on a game folder as above, then
+copy the jar and the config into the instance's `mods/` and `config/`. On a public server, everyone may ask; there is no permission node.
+
+### An online model (OpenAI-compatible API)
+
+Allay can use any provider with an OpenAI-compatible chat API (OpenAI, OpenRouter, Groq, Mistral, a server of your own...) in place of the
+local chat model. Put this in `.env` **before** you run the installer (or restart the agent after a change):
+
+```ini
+ALLAY_OPENAI_URL=https://api.openai.com/v1
+ALLAY_OPENAI_KEY=sk-...
+ALLAY_MODEL=a-model-of-that-provider        # it must support tool calling
+```
+
+The scripts then ask for no Ollama, and the installer downloads no chat model. The wiki search still uses the small local embedding model,
+so either keep Ollama for it or install with `--no-wiki`. What changes: every question goes to the provider **with what the tools returned,
+which can include the player's inventory and position**, and each one costs you a few thousand tokens. The key stays in `.env`; the plugin and
+the mod never see it. A reasoning model spends output tokens on thinking: if the agent's log says it "used all its tokens", raise
+`ALLAY_MAX_TOKENS` (2000 by default with an online model).
+
 On Linux or macOS use `scripts/install.sh` and `scripts/start.sh` with the same arguments (`--accept-eula`, `--server PATH`).
 
 What `install` does, in order (each step is skipped if already done, so it is safe to run again; `--check` reports without changing anything):
 
 1. **Looks at the server.** For `--server`: finds the type and Minecraft version, and stops early with a reason if Allay cannot run there
-   (a vanilla, Fabric or Forge server has no plugins; Folia is not supported; the plugin needs Minecraft 26.2 or newer).
+   (a vanilla, Fabric or Forge server has no plugins; Folia is not supported; the plugin needs Minecraft 26.2 or newer, the mod NeoForge for 1.21.1).
 2. **Ollama and models.** Starts Ollama if it is installed but not running; pulls only what is missing: the chat model (`ALLAY_MODEL`) and,
    unless `--no-wiki`, the embedding model (`ALLAY_EMBED_MODEL`, 275 MB). The default chat model is about 2.5 GB.
 3. **Game data.** Finds the jar that holds the recipes, loot tables and world generation in your server folder (Paper's merged jar, or the
@@ -138,7 +183,8 @@ table says otherwise. Run them from anywhere; they find the project folder thems
 |---|---|
 | `install` | The whole install, for a new server or one you already have (`--server PATH`): models, game data, graph, wiki, plugin with its config. See [Install](#install). `--check` reports and changes nothing; `--no-wiki`, `--skip-models`, `--yes`, `--plugin-jar`, `--agent-url`, `--no-autostart`, `--force-config`, `--force`. Runs `setup -SkipModels` first. |
 | `start` | For the new-server install: starts the agent in the background (log in `data/agent.log`), waits for it, then runs the server in this window; stopping the server stops the agent. `-AcceptEula` / `--accept-eula` once, after reading the EULA; `-Memory` / `--memory`. |
-| `setup` | Creates `.venv`, installs the project with its `dev` and `viz` extras, checks Ollama and pulls the models in `scripts/models.txt`. `-SkipModels` (`--skip-models`) skips Ollama entirely. Safe to run again. |
+| `neoforge/gradlew build` | (Not in `scripts/`; `gradlew.bat` on Windows.) Builds the NeoForge mod into `neoforge/build/libs/` and tests it in a real Minecraft 1.21.1 server. Needs Java 17 or newer to start; it fetches the JDK 21 it compiles with. `gradlew assemble` skips the test. |
+| `setup` | Creates `.venv`, installs the project with its `dev` and `viz` extras, checks Ollama and pulls the models in `scripts/models.txt` (not with `ALLAY_OPENAI_URL`). `-SkipModels` (`--skip-models`) skips Ollama entirely. Safe to run again. |
 | `install-java` | Installs Eclipse Temurin JDK 25 (winget on Windows; brew or apt elsewhere). Only needed if `java -version` is older than 25. Open a new terminal afterwards. |
 | `get-server` | Downloads the pinned Paper build (`scripts/paper-version.txt`), checks its SHA-256, and runs it once in patch-only mode to create `server/versions/<version>/paper-<version>.jar`, the jar that holds the game data. It does not start a server and does not touch the Minecraft EULA. `-Version` / `--version` picks another Minecraft version; `-Force` / `--force` downloads again. Skips when the data jar already exists. |
 | `build-graph` | Builds the domain graph from that jar into a Relate store, `data/world.rl` (replaced each time). Extra arguments go to `python -m graph.build`: `--dry-run` (parse and report only), `--out PATH`, `--jar PATH`. |
@@ -166,7 +212,7 @@ Other files in `scripts/`:
 ### Platforms
 
 The `.ps1` scripts were run on Windows 11 with Windows PowerShell 5.1. The `.sh` scripts are syntax-checked
-(`bash -n`) but **have not been run on Linux or macOS**. The Python side (Relate, the parsers, the tests) is the same everywhere
+(`bash -n`); on macOS `install`, `get-server`, `chat-with-agent` and `run-evals` have been run, on Linux **none**. The Python side (Relate, the parsers, the tests) is the same everywhere
 Relate's Python wheel is available; it works on Windows 11 with Python 3.13.
 
 ## Local models
@@ -349,7 +395,8 @@ scripts all read that file; a variable set in your terminal wins over it, so `$e
 | `ALLAY_DATA_DIR` | `data` | The folder for everything generated: the store, traces, eval results and the wiki cache. |
 | `ALLAY_WIKI_CACHE` | `<data>/wiki-cache` | The downloaded wiki pages and their embeddings. |
 | `ALLAY_JAR` | `server/versions/26.2/paper-26.2.jar` | The Paper jar `build-graph` reads. |
-| `ALLAY_TIMEOUT`, `ALLAY_MAX_TOKENS`, `ALLAY_NUDGE` | `300`, `350`, `1` | Seconds per model call; the longest model reply; `0` turns off the loop's reminders and wiki lookup. |
+| `ALLAY_OPENAI_URL`, `ALLAY_OPENAI_KEY` | (none) | An [online chat model](#an-online-model-openai-compatible-api): the base URL of an OpenAI-compatible API and its key. Set, the chat model runs there instead of in Ollama. |
+| `ALLAY_TIMEOUT`, `ALLAY_MAX_TOKENS`, `ALLAY_NUDGE` | `300`, `350` (2000 online), `1` | Seconds per model call; the longest model reply; `0` turns off the loop's reminders and wiki lookup. |
 | `ALLAY_MODEL` | `qwen3:4b-instruct-2507-q4_K_M` | The chat model (`qwen3:8b` is slower and stronger). |
 | `ALLAY_STORE` | `<data>/world.rl` | The Relate store. |
 | `ALLAY_OLLAMA_URL` | `http://localhost:11434` | Where Ollama is. |
@@ -404,8 +451,9 @@ docs/design.md      the design: architecture, Relate constraints, tools, wiki se
 docs/               also the Devpost draft with the demo script, and screenshots
 installer/          the logic behind scripts/install (server detection, models, plugin jar and config)
 graph/              jar parsers (recipes, gathering, world), the Relate builder, and the wiki builder (`wiki.py`, `wiki_pages.txt`)
-agent/              the tools, the tool-calling loop, the live-state graph (`live.py`), the HTTP service (`service.py`), the Ollama client, the prompt, settings
+agent/              the tools, the tool-calling loop, the live-state graph (`live.py`), the HTTP service (`service.py`), the Ollama and OpenAI-compatible clients, the prompt, settings
 plugin/             the Paper plugin (Java, Maven): `/allay <question>` and `/allay-explain` plus the player snapshot; ported from MineCorp's
+neoforge/           the NeoForge mod (Java, Gradle): shares the plugin's classes that have no Minecraft types
 examples/           a player snapshot to try the live-state path without Minecraft
 evals/              the eval questions (golds computed from the graph) and the model comparison runner
 scripts/            everything you run (see Scripts)
@@ -418,7 +466,7 @@ server/, data/      generated, git-ignored: the Paper download, the built store,
 
 - [docs/design.md](docs/design.md): the Relate constraints that shape the design, the architecture, the tool set, wiki search and its measured
   thresholds, the models.
-- Tests: 239 pytest and 63 JUnit (`run-tests`, `build-plugin`).
+- Tests: 249 pytest, 63 JUnit and a game test in a NeoForge server (`run-tests`, `build-plugin`, `neoforge/gradlew build`).
 - Not covered by the evals: the live-state questions (the eval harness cannot attach a player; those paths are checked by hand and in unit tests).
 - Not tried: a machine with no Ollama or Java, an install from a downloaded release (none is published yet), Purpur or Spigot, and Linux or macOS.
 

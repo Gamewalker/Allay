@@ -21,23 +21,25 @@ class InstallError(Exception):
 # the plugin API, so they should work, and the installer says so rather than claiming it.
 PLUGIN_FLAVORS = ("paper", "purpur", "spigot", "bukkit")
 TESTED_FLAVORS = ("paper",)
+NEOFORGE_MC_VERSION = "1.21.1"             # the Minecraft version the NeoForge mod is built for (neoforge/gradle.properties)
 RECIPE_DIR = "data/minecraft/recipe/"
 
 
 @dataclass
 class ServerInfo:
     path: Path
-    flavor: str                                # paper, purpur, folia, spigot, bukkit, or "unknown" (vanilla, Fabric, Forge...)
+    flavor: str                                # paper, purpur, folia, spigot, bukkit, neoforge, or "unknown" (vanilla, Fabric, Forge...)
     mc_version: str | None
     notes: list[str] = field(default_factory=list)
 
     @property
     def plugins_dir(self) -> Path:
-        return self.path / "plugins"
+        return self.path / ("mods" if self.flavor == "neoforge" else "plugins")
 
     @property
     def can_run_plugins(self) -> bool:
-        return self.flavor in PLUGIN_FLAVORS
+        """Whether Allay can go here: as a plugin, or as a mod on NeoForge."""
+        return self.flavor in PLUGIN_FLAVORS or self.flavor == "neoforge"
 
 
 def parse_version(text: str) -> tuple[int, ...]:
@@ -46,6 +48,18 @@ def parse_version(text: str) -> tuple[int, ...]:
     if not m:
         raise ValueError(f"not a Minecraft version: {text!r}")
     return tuple(int(p) for p in m.group(0).split("."))
+
+
+def neoforge_mc_version(server: Path) -> str | None:
+    """The Minecraft version of the NeoForge in a server or game folder: NeoForge 21.1.268 is for Minecraft 1.21.1. None without NeoForge.
+    A launcher's folder can hold several: the one the mod is for if it is there, else the newest."""
+    found = [parse_version(p.name) for p in server.glob("libraries/net/neoforged/neoforge/[0-9]*") if p.is_dir()]
+    if not found:
+        return None
+    major, minor, *_ = max(found, key=lambda v: (f"1.{v[0]}.{v[1]}" == NEOFORGE_MC_VERSION, v))
+    if major > 21:                           # from Minecraft 26.1 on, NeoForge carries the game's own numbers
+        return f"{major}.{minor}"
+    return f"1.{major}.{minor}" if minor else f"1.{major}"
 
 
 def read_version(server: Path) -> str | None:
@@ -71,6 +85,9 @@ def detect(path: Path) -> ServerInfo:
     path = Path(path)
     if not path.is_dir():
         raise InstallError(f"{path} is not a folder.")
+    neoforge = neoforge_mc_version(path)
+    if neoforge:                             # before the check below: a fresh NeoForge install has none of those files yet
+        return ServerInfo(path=path, flavor="neoforge", mc_version=neoforge)
     if not ((path / "server.properties").exists() or (path / "plugins").is_dir() or any(path.glob("*.jar"))):
         raise InstallError(f"{path} does not look like a Minecraft server folder (no server.properties, plugins folder or jar). "
                            "Start the server once so it creates its files, then run this again.")
@@ -96,7 +113,7 @@ def detect(path: Path) -> ServerInfo:
     if flavor == "folia":
         info.notes.append("Folia needs plugins built for its threading model; Allay's plugin is not.")
     elif flavor == "unknown":
-        info.notes.append("This looks like a vanilla, Fabric or Forge server. Allay is a Bukkit plugin, so it needs Paper (or Purpur or Spigot). "
+        info.notes.append("This looks like a vanilla, Fabric or Forge server. Allay needs Paper (or Purpur or Spigot), or NeoForge for Minecraft 1.21.1. "
                           "Paper is a drop-in replacement for the vanilla server and keeps your world.")
     elif flavor not in TESTED_FLAVORS:
         info.notes.append(f"{flavor.title()} loads the same plugins as Paper but Allay has only been tried on Paper.")
@@ -113,11 +130,14 @@ def has_game_data(jar: Path) -> bool:
         return False
 
 
-def find_game_data_jar(server: Path, extract_to: Path) -> Path | None:
+def find_game_data_jar(server: Path, extract_to: Path, version: str | None = None) -> Path | None:
     """The jar to build the graph from, or None. Looks at the merged jar Paper keeps in versions/, the patched or Mojang jar in cache/, and
-    the jars in the folder itself. A vanilla bundler has the real jar inside (META-INF/versions/<v>/server-<v>.jar): that is copied into
-    `extract_to` and used from there."""
-    candidates = [*sorted(server.glob("versions/*/*.jar")), *sorted(server.glob("cache/*.jar")), *sorted(server.glob("*.jar"))]
+    the jars in the folder itself, and the unpacked game NeoForge keeps in libraries/. A vanilla bundler has the real jar inside (META-INF/versions/<v>/server-<v>.jar): that is copied into
+    `extract_to` and used from there. With `version`, only jars in a folder of that version count (a launcher keeps every version played)."""
+    candidates = [*sorted(server.glob("versions/*/*.jar")), *sorted(server.glob("cache/*.jar")), *sorted(server.glob("*.jar")),
+                  *sorted(server.glob("libraries/net/minecraft/server/*/*.jar"))]
+    if version:
+        candidates = [jar for jar in candidates if jar.parent.name.split("-")[0] == version]
     for jar in candidates:
         if has_game_data(jar):
             return jar

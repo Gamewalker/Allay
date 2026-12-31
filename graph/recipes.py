@@ -79,6 +79,15 @@ def read_jar(jar: Path):
 
 # --------------------------------------------------------------------------- normalise
 
+def plain_ref(ref):
+    """An ingredient as newer jars write it ('id' or '#tag', or a list of them). Minecraft 1.21.1 writes {"item": id} and {"tag": id}."""
+    if isinstance(ref, list):
+        return [plain_ref(r) for r in ref]
+    if isinstance(ref, dict):
+        return "#" + ref["tag"] if "tag" in ref else ref["item"]
+    return ref
+
+
 def norm_ref(ref):
     """Classify a recipe ingredient reference.
 
@@ -117,6 +126,9 @@ def normalise(recipe_id: str, raw: dict) -> dict:
     station implied by the type. A recipe with no inputs is flagged `special`.
     """
     rtype = short_type(raw["type"])
+    raw = {**raw, **{f: plain_ref(raw[f]) for f in ("ingredients", *SINGLE_FIELDS.get(rtype, ())) if f in raw}}
+    if "key" in raw:
+        raw["key"] = {sym: plain_ref(ref) for sym, ref in raw["key"].items()}
     inputs = []  # (role, ref, count, slot)
     if rtype == "crafting_shaped":
         symbols = "".join(raw["pattern"])

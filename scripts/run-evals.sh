@@ -4,5 +4,5 @@
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 find_python; cd "$ROOT"
-case " $* " in *" --list "*|*" --report "*) ;; *) ollama_check;; esac
+case " $* " in *" --list "*|*" --report "*) ;; *) llm_check;; esac
 exec "$PY" -m evals.run_evals "$@"
